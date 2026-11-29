@@ -27,4 +27,4 @@ The imported app uses TypeScript, Vite, and Three.js. Keep its existing structur
 - `npm run build` type-checks the project and builds the static site into `dist/`.
 - `npm run typecheck` runs the TypeScript check alone.
 
-The production build keeps relative asset paths. The app uses browser-local storage; saved data is not shared across devices.
+The production build keeps relative asset paths. Saved mixes and calibration sync through Postgres (table `paint_sync`, created on start like `paint_library`); without `DATABASE_URL` they sync through server memory and are lost on restart. The production server sends a Content-Security-Policy and, over HTTPS, HSTS; it compresses built files (brotli/gzip) and answers ETag revalidation with 304.

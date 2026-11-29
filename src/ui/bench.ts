@@ -11,6 +11,8 @@ import { LIGHTS } from '../render/lighting-presets.ts';
 import type { Booth } from '../render/booth.ts';
 import type { Mix } from '../types.ts';
 import { mergeMixes, parseMixBackup, serializeMixBackup } from './mix-backup.ts';
+import { mixFingerprint } from '../share.ts';
+import { showToast } from './toast.ts';
 import { $, cal, changed, esc, loadMix, mix, onChange, storage, view } from './store.ts';
 
 type Opt = [value: string, label: string];
@@ -35,15 +37,8 @@ let printAngleAnalysis: AngleMatchAnalysis | null = null;
 let printMixFingerprint = '';
 let printCalibrationFingerprint = '';
 
-function mixFingerprint(value: Mix) {
-  const formula = structuredClone(value);
-  formula.n = '';
-  delete formula.hex;
-  return JSON.stringify(formula);
-}
-
 function currentAngleAnalysis() {
-  if (!printAngleAnalysis || mixFingerprint(mix) !== printMixFingerprint ||
+  if (!printAngleAnalysis || mixFingerprint(mix, false) !== printMixFingerprint ||
       JSON.stringify(cal.t) !== printCalibrationFingerprint) return undefined;
   return printAngleAnalysis;
 }
@@ -105,19 +100,51 @@ function update() {
   $('guide').innerHTML = G.map(([a, b]) => `<li><b>${a}</b>${b}</li>`).join('');
   copyText = recipeText(mix, rgb, used.map((x) => ({ n: x.n, parts: mix.t[x.id] })), m.tot, batch, L, G);
   booth?.apply(mix, rgb);
+  updateDirty();
 }
 
 const SAVE_KEY = 'pbs-mixes';
 let saved: Mix[] = storage.get(SAVE_KEY, []);
+const savedListeners: (() => void)[] = [];
+/** Called whenever the saved-mix list changes locally (save, delete, import, undo). */
+export const onSavedChange = (f: () => void) => savedListeners.push(f);
+export const getSavedMixes = () => saved;
+
+function storeSaved(notify = true) {
+  storage.set(SAVE_KEY, saved);
+  drawSaved();
+  updateDirty();
+  if (notify) savedListeners.forEach((f) => f());
+}
+
+/** Replace the saved list with one merged from another device. */
+export function setSavedMixes(next: Mix[]) {
+  saved = next;
+  storeSaved(false);
+}
+
 function drawSaved() {
-  $('saved').innerHTML = saved.length ? saved.map((p, i) => `<button class="chip" type="button" data-i="${i}"><i style="width:12px;height:12px;border-radius:3px;background:${p.hex}"></i>${esc(p.n)}<span class="x" data-del="${i}" aria-label="Delete">×</span></button>`).join('')
+  $('saved').innerHTML = saved.length ? saved.map((p, i) => `<span class="chip-wrap"><button class="chip" type="button" data-i="${i}"><i style="width:12px;height:12px;border-radius:3px;background:${p.hex}"></i>${esc(p.n)}</button><button class="chip-x" type="button" data-del="${i}" aria-label="Delete ${esc(p.n)}" title="Delete">×</button></span>`).join('')
     : '<span style="font-size:13px;color:var(--mute)">Nothing saved yet.</span>';
+}
+
+/** The dot beside the mix name: shown while this exact formula isn't saved under this name. */
+function updateDirty() {
+  const dot = document.getElementById('dirtyDot');
+  if (!dot) return;
+  const name = ($<HTMLInputElement>('mixName').value.trim() || 'Untitled mix');
+  const fp = mixFingerprint({ ...mix, n: name });
+  const match = saved.find((s) => s.n === name);
+  const clean = !!match && mixFingerprint(match) === fp;
+  dot.hidden = clean;
+  dot.title = match ? 'Changed since it was saved' : 'Not saved yet';
+  dot.setAttribute('aria-label', dot.title);
 }
 
 export function loadPreset(p: Mix, angleAnalysis?: AngleMatchAnalysis) {
   load(p);
   printAngleAnalysis = angleAnalysis ?? null;
-  printMixFingerprint = angleAnalysis ? mixFingerprint(mix) : '';
+  printMixFingerprint = angleAnalysis ? mixFingerprint(mix, false) : '';
   printCalibrationFingerprint = angleAnalysis ? JSON.stringify(cal.t) : '';
   $('printAngleNotice').textContent = '';
 }
@@ -127,11 +154,21 @@ function load(p: Mix) {
   printMixFingerprint = '';
   printCalibrationFingerprint = '';
   $('printAngleNotice').textContent = '';
+  restoreMix(p);
+}
+
+/** Put a mix on the bench without touching the photo-match print state (undo, redo, drafts, links). */
+export function restoreMix(p: Mix) {
   loadMix(p);
+  delete mix.hex;
+  delete mix.savedAt;
   $<HTMLInputElement>('mixName').value = p.n;
   syncUI();
   changed();
 }
+
+/** PNG of the 3D preview, or null before the preview has started. */
+export const snapshotPreview = () => booth?.snapshot() ?? null;
 
 export function initBench(b: Booth | null) {
   booth = b;
@@ -188,7 +225,11 @@ export function initBench(b: Booth | null) {
     $('printAngleNotice').textContent = printAngleAnalysis && !angleAnalysis
       ? 'Photo angle comparison omitted because the mix or toner calibration changed after matching. Run the photo match again to print an updated comparison.'
       : '';
-    const sheetHtml = renderSheet(buildSheet(mix, cal, view.temp, batch, new Date(), details, angleAnalysis));
+    let sheetHtml = renderSheet(buildSheet(mix, cal, view.temp, batch, new Date(), details, angleAnalysis));
+    // The 3D preview goes before the layer build-up, as a picture of the intended look.
+    const shot = snapshotPreview();
+    const shotHtml = shot ? `<figure class="ps-shot"><img src="${shot}" alt="3D preview of ${esc(mix.n)}"><figcaption>On-screen preview: a picture of the look, not a colour standard.</figcaption></figure>` : '';
+    if (shotHtml) sheetHtml = sheetHtml.includes('<h2>Layer build-up</h2>') ? sheetHtml.replace('<h2>Layer build-up</h2>', shotHtml + '<h2>Layer build-up</h2>') : sheetHtml + shotHtml;
     // Job quantities and colour travel go before the application guide.
     const extra = usageHtml(applyJob(mix)) + travelHtml(mix, cal);
     $('printSheet').innerHTML = sheetHtml.includes('<h2>Application guide</h2>') ? sheetHtml.replace('<h2>Application guide</h2>', extra + '<h2>Application guide</h2>') : sheetHtml + extra;
@@ -207,17 +248,36 @@ export function initBench(b: Booth | null) {
   $('presets').onclick = (e) => { const b = (e.target as HTMLElement).closest('button'); if (b) load(PRESETS[+b.dataset.i!]); };
   $('saved').onclick = (e) => {
     const t = e.target as HTMLElement, d = t.closest<HTMLElement>('[data-del]');
-    if (d) { saved.splice(+d.dataset.del!, 1); storage.set(SAVE_KEY, saved); drawSaved(); return; }
-    const b = t.closest('button');
+    if (d) {
+      const index = +d.dataset.del!;
+      const [removed] = saved.splice(index, 1);
+      if (!removed) return;
+      storeSaved();
+      showToast(`Deleted “${removed.n}”.`, {
+        label: 'Undo',
+        run: () => {
+          if (saved.some((x) => x.n === removed.n)) return;
+          saved.splice(Math.min(index, saved.length), 0, { ...removed, savedAt: Date.now() });
+          storeSaved();
+          $('mixBackupMsg').textContent = `Restored “${removed.n}”.`;
+        },
+      });
+      return;
+    }
+    const b = t.closest<HTMLElement>('button[data-i]');
     if (b) load(saved[+b.dataset.i!]);
   };
+  let savedTimer = 0;
   $('saveBtn').onclick = () => {
     const n = $<HTMLInputElement>('mixName').value.trim() || 'Untitled mix';
-    const p: Mix = { ...structuredClone(mix), n, hex: linearToHex(finalColour(mix, cal).rgb) };
+    const p: Mix = { ...structuredClone(mix), n, hex: linearToHex(finalColour(mix, cal).rgb), savedAt: Date.now() };
     const i = saved.findIndex((x) => x.n === n);
     if (i >= 0) saved[i] = p; else saved.unshift(p);
-    storage.set(SAVE_KEY, saved);
-    drawSaved();
+    storeSaved();
+    const b = $('saveBtn');
+    b.textContent = i >= 0 ? 'Updated' : 'Saved';
+    window.clearTimeout(savedTimer);
+    savedTimer = window.setTimeout(() => (b.textContent = 'Save'), 1600);
   };
 
   $('exportMixesBtn').onclick = () => {
@@ -238,10 +298,10 @@ export function initBench(b: Booth | null) {
 
     try {
       if (file.size > 5_000_000) throw new Error('Backup files must be smaller than 5 MB.');
-      const imported = parseMixBackup(await file.text());
+      const now = Date.now();
+      const imported = parseMixBackup(await file.text()).map((m) => ({ ...m, savedAt: now }));
       saved = mergeMixes(saved, imported);
-      storage.set(SAVE_KEY, saved);
-      drawSaved();
+      storeSaved();
       $('mixBackupMsg').textContent = `Imported ${imported.length} mix${imported.length === 1 ? '' : 'es'}. Matching names were updated.`;
     } catch (error) {
       $('mixBackupMsg').textContent = error instanceof Error ? error.message : 'Could not read this backup.';

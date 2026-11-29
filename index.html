@@ -4,8 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Koncept Paint Booth</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<meta name="description" content="Mix toners, build a paint system coat by coat, preview it in 3D and print a mixing sheet.">
+<meta name="theme-color" content="#171716">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="manifest" href="/manifest.webmanifest">
 </head>
 <body>
 <header class="appbar">
@@ -13,14 +16,19 @@
   <div class="current">
     <i id="sw" class="cur-sw"></i>
     <div class="cur-text">
-      <input id="mixName" value="Untitled mix" aria-label="Mix name">
+      <span class="name-row"><input id="mixName" value="Untitled mix" aria-label="Mix name"><i id="dirtyDot" class="dirty-dot" role="img" aria-label="Not saved yet" title="Not saved yet" hidden></i></span>
       <small><span id="swHex">#000000</span> · <span id="swSub">flat base colour</span></small>
     </div>
     <button class="btn ghost sm" id="saveBtn" type="button" title="Save mix (Ctrl+S)">Save</button>
+    <span class="undo-pair">
+      <button class="btn ghost sm" id="undoBtn" type="button" title="Undo (Ctrl+Z)" aria-label="Undo (Ctrl+Z)" disabled>↶</button><button class="btn ghost sm" id="redoBtn" type="button" title="Redo (Ctrl+Y)" aria-label="Redo (Ctrl+Y)" disabled>↷</button>
+    </span>
   </div>
   <div class="actions">
     <label class="batch">Batch <input id="batch" type="number" min="10" step="10" value="1000" aria-label="Base colour batch in grams"> g</label><button class="chip auto-chip" id="batchAuto" type="button" aria-pressed="true" title="Size the batch from the car, coats and buffer">Auto</button>
     <button class="btn ghost sm" id="copyBtn" type="button">Copy recipe</button>
+    <button class="btn ghost sm" id="shareBtn" type="button" title="Copy a link that opens this mix">Share link</button>
+    <button class="btn ghost sm" id="pinBtn" type="button">Compare</button>
     <select id="printPageSize" class="sm" aria-label="Print page size"><option value="A4" selected>A4</option><option value="Letter">Letter</option></select>
     <button class="btn sm" id="printBtn" type="button" title="Print mixing sheet (Ctrl+P)">Print sheet</button>
     <button class="btn ghost sm" id="lockApp" type="button">Lock</button>
@@ -55,6 +63,7 @@
         <input id="mixImportFile" type="file" accept=".json,application/json" hidden>
       </div>
       <p class="caveat" id="mixBackupMsg" role="status" aria-live="polite"></p>
+      <p class="caveat" id="syncMsg" role="status" aria-live="polite">Saved mixes and calibration are kept in this browser.</p>
       <h3 class="sub">Koncept Kits library</h3>
       <div class="chips" id="kitsLibrary"></div>
       <div class="backup-actions">
@@ -119,13 +128,16 @@
           <p class="caveat" id="modelMsg" role="status" aria-live="polite">Pick a built-in car, or upload your own .glb (it stays in this browser).</p>
         </div>
       </details>
-      <div class="bar top">
-        <div class="seg" id="shapeSeg" role="group" aria-label="Preview shape"></div>
-        <div class="seg" id="lightSeg" role="group" aria-label="Lighting"></div>
-        <div class="seg spin" id="spinSeg" role="group" aria-label="Rotation"></div>
+      <section class="compare" id="compareBox" aria-label="A/B comparison" aria-live="polite" hidden></section>
+      <div class="bar top" id="viewBar">
+        <div class="seg view-toggle"><button type="button" id="viewOpts" aria-expanded="false" aria-controls="viewBar">View options</button></div>
+        <div class="seg view-opt" id="shapeSeg" role="group" aria-label="Preview shape"></div>
+        <div class="seg view-opt" id="lightSeg" role="group" aria-label="Lighting"></div>
+        <div class="seg spin view-opt" id="spinSeg" role="group" aria-label="Rotation"></div>
+        <div class="seg shot"><button type="button" id="snapBtn" title="Save a picture of the preview">Snapshot</button></div>
       </div>
     </div>
-    <p class="caveat stage-note">On-screen preview only: confirm with a spray-out card. <span class="keys">/ search · Ctrl+S save · Ctrl+P print</span></p>
+    <p class="caveat stage-note">On-screen preview only: confirm with a spray-out card. <span class="keys">/ search · Ctrl+S save · Ctrl+Z undo · Ctrl+P print</span></p>
   </section>
 
   <aside class="pane work" aria-label="Paint system">
@@ -298,6 +310,14 @@
     </div>
   </aside>
 </main>
+
+<nav class="mobile-nav" aria-label="Sections">
+  <button type="button" data-go="lib:find">Colours</button>
+  <button type="button" data-go="lib:library">Library</button>
+  <button type="button" data-go="work:layers">Layers</button>
+  <button type="button" data-go="work:recipe">Recipe</button>
+  <button type="button" data-go="work:calibrate">Calibrate</button>
+</nav>
 
 <div id="printSheet" aria-hidden="true"></div>
 <script type="module" src="/src/main.ts"></script>

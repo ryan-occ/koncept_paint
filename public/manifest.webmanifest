@@ -1,0 +1,14 @@
+{
+  "name": "Koncept Paint Booth",
+  "short_name": "Paint Booth",
+  "description": "Mix toners, build a paint system coat by coat, preview it in 3D and print a mixing sheet.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#171716",
+  "theme_color": "#171716",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
