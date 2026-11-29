@@ -23,7 +23,14 @@ export interface ViewState { shape: ShapeId; light: LightId; spin: 'on' | 'off';
 export const view: ViewState = { shape: 'panel', light: 'booth', spin: 'on', temp: 'warm' };
 export const mix: Mix = { ...structuredClone(PRESETS[0]) };
 export const cal: Calibration = { t: {}, checks: [], ...storage.get<Partial<Calibration>>('pbs-cal', {}) };
-export const saveCal = () => storage.set('pbs-cal', cal);
+const calListeners: (() => void)[] = [];
+/** Called after the calibration is changed and saved in this browser. */
+export const onCalSaved = (f: () => void) => calListeners.push(f);
+export const saveCal = () => {
+  storage.set('pbs-cal', cal);
+  storage.set('pbs-cal-at', Date.now());
+  calListeners.forEach((f) => f());
+};
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);

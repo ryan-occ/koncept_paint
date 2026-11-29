@@ -69,6 +69,8 @@ function render() {
 const refresh = () => { saveCal(); syncUI(); changed(); render(); };
 
 export function initCalibration() {
+  // A newer calibration arrived from another device: redraw without saving it again.
+  window.addEventListener('kp-cal-synced', () => { syncUI(); changed(); render(); });
   $('picks').onclick = (e) => { const b = (e.target as HTMLElement).closest('button'); if (b) { pick = b.dataset.k!; drawPicks(); } };
 
   $('photo').addEventListener('change', (e) => {

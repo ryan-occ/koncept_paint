@@ -149,13 +149,13 @@ describe('paint booth browser flows', { concurrency: false }, () => {
     assert.equal(imported.find((mix: { n: string }) => mix.n === 'Browser saved teal').fl, 72);
 
     await page.reload();
-    const savedButton = page.getByRole('button', { name: /Browser saved teal/ });
+    const savedButton = page.getByRole('button', { name: 'Browser saved teal', exact: true });
     await savedButton.waitFor();
     await savedButton.click();
     assert.equal(await page.locator('#rTitle').textContent(), 'Browser saved teal');
     assert.equal(await page.locator('#o_fl').textContent(), '72%');
     assert.match(await page.locator('#rBody').innerText(), /Phthalo green/);
-    await page.getByRole('button', { name: /Imported teal copy/ }).click();
+    await page.getByRole('button', { name: 'Imported teal copy', exact: true }).click();
     assert.equal(await page.locator('#rTitle').textContent(), 'Imported teal copy');
     assert.equal(await page.locator('#o_fl').textContent(), '65%');
   });
@@ -395,7 +395,9 @@ describe('paint booth browser flows', { concurrency: false }, () => {
       ['JOB-204', 'Van & trailer'],
       ['Brand <A> "Series"', '<img src=x onerror=alert(1)>'],
     ]);
-    assert.equal(await page.locator('#printSheet img').count(), 0);
+    // Only the app's own preview picture: typed job details must never become markup.
+    assert.equal(await page.locator('#printSheet img').evaluateAll((imgs) => imgs.filter((img) => !img.closest('.ps-shot')).length), 0);
+    assert.equal(await page.locator('#printSheet .ps-shot img').count(), 1);
 
     const sheetText = await page.locator('#printSheet').innerText();
     for (const stage of ['Ground coat / primer', 'Base coat', 'Candy coat', 'Clear coat']) {
@@ -554,5 +556,62 @@ describe('paint booth browser flows', { concurrency: false }, () => {
       await page.evaluate(() => JSON.parse(localStorage.getItem('pbs-cal') || '{}')),
       calibration,
     );
+  });
+
+  it('keeps the working mix through a reload and undoes and redoes edits', async () => {
+    await page.getByLabel('Mix name').fill('Draft in progress');
+    await page.getByRole('button', { name: 'More Jet black' }).click();
+    const edited = await page.locator('#swHex').textContent();
+    assert.equal(await page.locator('#dirtyDot').isVisible(), true, 'an unsaved mix shows the marker');
+
+    await page.waitForTimeout(500);
+    await page.getByRole('button', { name: 'Undo (Ctrl+Z)' }).click();
+    assert.notEqual(await page.locator('#swHex').textContent(), edited);
+    await page.getByRole('button', { name: 'Redo (Ctrl+Y)' }).click();
+    assert.equal(await page.locator('#swHex').textContent(), edited);
+
+    await page.waitForTimeout(400);
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector('#swHex')?.textContent !== '#000000');
+    assert.equal(await page.locator('#mixName').inputValue(), 'Draft in progress');
+    assert.equal(await page.locator('#swHex').textContent(), edited);
+  });
+
+  it('confirms a save, and a deleted mix can be brought back', async () => {
+    await page.getByLabel('Mix name').fill('Keep me');
+    await page.locator('#saveBtn').click();
+    assert.equal(await page.locator('#saveBtn').textContent(), 'Saved');
+    assert.equal(await page.locator('#dirtyDot').isVisible(), false);
+
+    await page.locator('.tabs[data-group="lib"]').getByRole('tab', { name: 'Library' }).click();
+    const remove = page.getByRole('button', { name: 'Delete Keep me' });
+    await remove.focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('pbs-mixes') || '[]').length), 0);
+    await page.locator('#toast').getByRole('button', { name: 'Undo' }).click();
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('pbs-mixes') || '[]'));
+    assert.deepEqual(saved.map((m: { n: string }) => m.n), ['Keep me']);
+  });
+
+  it('opens a shared link and compares it against a pinned mix', async () => {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.getByLabel('Mix name').fill('Shared teal');
+    await page.getByRole('button', { name: 'More Phthalo blue' }).click();
+    const hex = await page.locator('#swHex').textContent();
+    await page.locator('#shareBtn').click();
+    const link = await page.evaluate(() => navigator.clipboard.readText());
+    assert.match(link, /#mix=[\w-]+$/);
+
+    const other = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    await other.goto(link);
+    await other.waitForFunction(() => document.querySelector('#mixName') && (document.querySelector('#mixName') as HTMLInputElement).value === 'Shared teal');
+    assert.equal(await other.locator('#swHex').textContent(), hex);
+    assert.equal(new URL(other.url()).hash, '', 'the link fragment is cleared once opened');
+
+    await other.locator('#pinBtn').click();
+    await other.getByRole('button', { name: 'More Jet black' }).click();
+    await other.waitForFunction(() => document.querySelector('#compareBox')?.textContent?.includes('ΔE'));
+    assert.match(await other.locator('#compareBox').textContent() ?? '', /Jet black/);
+    await other.close();
   });
 });

@@ -84,7 +84,13 @@ export class Booth {
   private minR = 4;
   private maxR = 12;
   private pointers = new Map<number, [number, number]>();
-  autoRotate = true;
+  /** Set when something visible changed; the loop only draws when this is set or the view is moving. */
+  private dirty = true;
+  /** Turning direction while the test panel swings back and forth. */
+  private swing = 1;
+  private spin = true;
+  get autoRotate() { return this.spin; }
+  set autoRotate(on: boolean) { this.spin = on; this.invalidate(); }
   /** When on, a click (not a drag) on the imported car toggles whether that part is painted. */
   pickMode = false;
   onPaintPartsChange?: (painted: number[]) => void;
@@ -122,6 +128,7 @@ export class Booth {
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
       this.fitCustomCamera();
+      this.invalidate();
     }).observe(host);
     this.bindControls(canvas);
     this.renderer.setAnimationLoop(() => this.frame());
@@ -135,6 +142,16 @@ export class Booth {
     this.floor.material.color.set(L.floor);
     this.renderer.toneMappingExposure = L.exposure;
     this.host.style.background = L.bg;
+    this.invalidate();
+  }
+
+  /** Ask for a redraw on the next frame. */
+  invalidate() { this.dirty = true; }
+
+  /** Draw now and return the preview as a PNG data URL. */
+  snapshot(): string {
+    this.draw();
+    return this.renderer.domElement.toDataURL('image/png');
   }
 
   setShape(id: ShapeId) {
@@ -144,9 +161,12 @@ export class Booth {
     this.rad = v.rad;
     this.minR = v.min;
     this.maxR = v.max;
-    this.target.set(0, v.y, 0);
+    // The test panel's curved face sits a little behind the origin; aim at it and start face-on.
+    this.target.set(0, v.y, id === 'panel' ? -0.1 : 0);
+    if (id === 'panel') this.th = 0.35;
     this.setRepeat(v.repeat);
     this.fitCustomCamera(true);
+    this.invalidate();
   }
 
   private fitCustomCamera(reset = false) {
@@ -229,6 +249,7 @@ export class Booth {
     };
     this.applyPaintParts();
     this.groups.custom.add(root);
+    this.invalidate();
     return [...this.carModel.painted];
   }
 
@@ -240,6 +261,7 @@ export class Booth {
       if (m.isMesh) m.geometry.dispose();
     });
     this.carModel = undefined;
+    this.invalidate();
   }
 
   get hasCarModel() { return !!this.carModel; }
@@ -264,6 +286,7 @@ export class Booth {
       }
     }
     c.meshes.forEach((mesh, i) => { mesh.material = materials[i]; });
+    this.invalidate();
   }
 
   togglePaintPart(index: number) {
@@ -356,6 +379,7 @@ export class Booth {
     m.iridescence = irid;
     m.iridescenceIOR = ior;
     m.iridescenceThicknessRange = [100, film];
+    this.invalidate();
   }
 
   private bindControls(cv: HTMLCanvasElement) {
@@ -365,6 +389,7 @@ export class Booth {
       const prev = this.pointers.get(e.pointerId);
       if (!prev) return;
       this.pointers.set(e.pointerId, [e.clientX, e.clientY]);
+      this.invalidate();
       if (this.pointers.size === 2) {
         const [a, b] = [...this.pointers.values()];
         const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -386,11 +411,28 @@ export class Booth {
     };
     cv.addEventListener('pointerup', up);
     cv.addEventListener('pointercancel', up);
-    cv.addEventListener('wheel', (e) => { e.preventDefault(); this.rad = Math.min(this.maxR, Math.max(this.minR, this.rad * (1 + e.deltaY * 0.001))); }, { passive: false });
+    cv.addEventListener('wheel', (e) => { e.preventDefault(); this.rad = Math.min(this.maxR, Math.max(this.minR, this.rad * (1 + e.deltaY * 0.001))); this.invalidate(); }, { passive: false });
   }
 
   private frame() {
-    if (this.autoRotate && !this.pointers.size) this.th += 0.0025;
+    const moving = this.spin && !this.pointers.size;
+    if (!moving && !this.dirty) return;
+    if (moving) {
+      if (this.shape === 'panel') {
+        // A test panel has no back worth seeing: tilt it to and fro under the lights instead.
+        this.th = Math.atan2(Math.sin(this.th), Math.cos(this.th));
+        if (this.th > 0.85) this.swing = -1;
+        else if (this.th < -0.85) this.swing = 1;
+        this.th += 0.0025 * this.swing;
+      } else {
+        this.th += 0.0025;
+      }
+    }
+    this.draw();
+  }
+
+  private draw() {
+    this.dirty = false;
     const { target: t, rad, ph, th } = this;
     this.camera.position.set(t.x + rad * Math.sin(ph) * Math.sin(th), t.y + rad * Math.cos(ph), t.z + rad * Math.sin(ph) * Math.cos(th));
     this.camera.lookAt(t);

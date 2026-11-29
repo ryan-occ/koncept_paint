@@ -24,9 +24,25 @@ as static files: static hosting bypasses the passcode check.
 If Chromium is not already installed, install the browser used by the extended regression tests with
 `npx playwright install chromium`.
 
-Saved mixes stay in the current browser unless you export them. Use **Export saved mixes** and
-**Import backup** on the mixing bench to move recipes between browsers; an invalid backup leaves
-the existing saved mixes unchanged.
+Saved mixes and toner calibration sync through the app server to every browser signed in with the
+passcode (Postgres when `DATABASE_URL` is set; otherwise in server memory until a restart). For the
+same name the newest save wins, and deleted mixes stay deleted. **Export saved mixes** and
+**Import backup** still work as a file backup; an invalid backup leaves the saved mixes unchanged.
+
+Working on a mix:
+
+- The mix on the bench is saved as a draft as you work, so a reload or the idle lock never loses it.
+  A dot beside the name means it isn't saved under that name yet.
+- **Undo** and **Redo** (Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z) step through every change.
+- **Share link** copies a link that opens the mix; the recipe travels in the part of the link after
+  `#`, which browsers never send to the server.
+- **Compare** pins the current mix as A, then shows ΔE2000 overall and by viewing angle, and what
+  changed, while you adjust B.
+- **Snapshot** saves a picture of the 3D preview; the printed sheet includes one too.
+
+The built app can be installed from the browser (it has a web app manifest) and keeps working
+offline on a device that has opened it before. **Lock** removes the offline copy, so a locked
+device needs the passcode again.
 
 ## Project layout
 
@@ -50,7 +66,9 @@ src/
     calibrate.ts      calibration panel
   guide.ts            layer summary, application guide, recipe text
   main.ts
-server.mjs            passcode gate and authenticated app server
+server.mjs            passcode gate, authenticated app server, security headers, compression
+sync-store.mjs        saved-mix and calibration sync (merge rules, Postgres or memory)
+library-store.mjs     shared Koncept Kits paint library
 tests/                node:test suites for colour maths, mixing and calibration
 ```
 

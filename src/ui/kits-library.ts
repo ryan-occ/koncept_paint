@@ -36,7 +36,7 @@ function swatch(p: LibraryPaint) {
 
 function draw() {
   $('kitsLibrary').innerHTML = paints.length
-    ? paints.map((p, i) => `<button class="chip" type="button" data-i="${i}" title="${esc(p.finish)}">${swatch(p)}${esc(p.name)}<span class="x" data-del="${i}" aria-label="Remove ${esc(p.name)} from the library">×</span></button>`).join('')
+    ? paints.map((p, i) => `<span class="chip-wrap"><button class="chip" type="button" data-i="${i}" title="${esc(p.finish)}">${swatch(p)}${esc(p.name)}</button><button class="chip-x" type="button" data-del="${i}" aria-label="Remove ${esc(p.name)} from the library" title="Remove">×</button></span>`).join('')
     : '<span style="font-size:13px;color:var(--mute)">Nothing in the library yet.</span>';
 }
 

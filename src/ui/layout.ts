@@ -91,8 +91,36 @@ function initShortcuts() {
   });
 }
 
+/** Phones: a bottom bar jumps between panes, and the preview's controls fold behind one button. */
+function initPhoneChrome() {
+  const nav = document.querySelector<HTMLElement>('.mobile-nav');
+  const mark = () => nav?.querySelectorAll<HTMLButtonElement>('[data-go]').forEach((b) => {
+    const [group, tab] = b.dataset.go!.split(':');
+    const on = tabState[group] === tab && b.closest('nav')?.dataset.last === group;
+    if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
+  });
+  nav?.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-go]');
+    if (!b) return;
+    const [group, tab] = b.dataset.go!.split(':');
+    showTab(group, tab);
+    nav.dataset.last = group;
+    mark();
+    const pane = document.querySelector<HTMLElement>(`.tabs[data-group="${group}"]`)?.parentElement;
+    pane?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  });
+
+  const toggle = $('viewOpts'), bar = $('viewBar');
+  toggle.addEventListener('click', () => {
+    const open = !bar.classList.contains('open');
+    bar.classList.toggle('open', open);
+    toggle.setAttribute('aria-expanded', String(open));
+  });
+}
+
 export function initLayout() {
   initTabs();
   initLayers();
   initShortcuts();
+  initPhoneChrome();
 }

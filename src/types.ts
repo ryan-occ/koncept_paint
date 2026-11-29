@@ -48,6 +48,8 @@ export interface Mix {
   mic: number;
   mv: number;
   hex?: string;
+  /** When this mix was saved (ms since epoch); used to merge saved mixes across devices. */
+  savedAt?: number;
 }
 
 export interface TonerCalibration {

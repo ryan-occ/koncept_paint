@@ -1,13 +1,17 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
 import pg from 'pg';
 import { createLibraryStore, validateLibraryBatch } from './library-store.mjs';
+import { createSyncStore, validateCalibrationDoc, validateMixSet } from './sync-store.mjs';
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
-const DIST = resolve(ROOT, 'dist');
+// PAINT_DIST_DIR lets tests serve a throwaway build.
+const DIST = resolve(ROOT, process.env.PAINT_DIST_DIR ?? 'dist');
 const COOKIE_NAME = 'paint_session';
 const SESSION_SECONDS = 8 * 60 * 60;
 const IDLE_TIMEOUT_MS = Number(process.env.AUTH_IDLE_TIMEOUT_MS ?? 30 * 60 * 1000);
@@ -20,7 +24,29 @@ const databasePool = process.env.DATABASE_URL
   ? new Pool({ connectionString: process.env.DATABASE_URL, max: 4 })
   : null;
 const libraryStore = createLibraryStore(databasePool);
+const syncStore = createSyncStore(databasePool);
 const LIBRARY_BODY_LIMIT = 512 * 1024;
+const SYNC_BODY_LIMIT = 2 * 1024 * 1024;
+/** Files anyone may fetch before entering the passcode: the logo and what installs the app. */
+const PUBLIC_FILES = new Set(['/koncept-mark.png', '/favicon.png', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest', '/sw.js']);
+/**
+ * The app's own pages: scripts and styles only from this server. Inline style attributes are
+ * used for colour swatches; images may be data or blob URLs (snapshots, photos, car textures).
+ */
+const APP_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self'",
+  "connect-src 'self' blob: data:",
+  "worker-src 'self' blob:",
+  "manifest-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
 const LIBRARY_KEY_MIN_LENGTH = 32;
 
 if (!Number.isSafeInteger(RATE_WINDOW_MS) || RATE_WINDOW_MS < 1000) {
@@ -158,6 +184,14 @@ function secureHeaders(response) {
   response.setHeader('Cache-Control', 'no-store');
 }
 
+const isSecure = (request) => process.env.NODE_ENV === 'production' ||
+  request.headers['x-forwarded-proto']?.split(',')[0].trim() === 'https';
+
+/** Over HTTPS, tell browsers to keep using HTTPS for this host for a year. */
+function transportHeaders(request, response) {
+  if (isSecure(request)) response.setHeader('Strict-Transport-Security', 'max-age=31536000');
+}
+
 function sendJson(response, status, value, headers = {}) {
   secureHeaders(response);
   response.writeHead(status, {
@@ -234,7 +268,8 @@ const LOGIN_PAGE = `<!doctype html>
         });
         const result = await response.json();
         if (response.ok) {
-          location.replace('/');
+          // Keep a share link's #mix=... fragment through the passcode page.
+          location.replace('/' + location.hash);
           return;
         }
         message.textContent = result.error || 'Unable to enter the app.';
@@ -348,8 +383,110 @@ async function handleLibrary(request, response, url) {
   }
 }
 
+/**
+ * Saved mixes and calibration shared across this app's signed-in browsers.
+ * POST /api/sync/mixes and POST /api/sync/calibration merge what the browser sends with what is
+ * stored and answer with the result.
+ */
+async function handleSync(request, response, url) {
+  try {
+    if (!hasSession(request)) {
+      if (sessionCookie(request)) clearSessionCookie(request, response);
+      return sendJson(response, 401, { error: 'Your session has ended. Enter the passcode again.' });
+    }
+    const route = { '/api/sync/mixes': 'mixes', '/api/sync/calibration': 'calibration' }[url.pathname];
+    if (!route) return sendJson(response, 404, { error: 'Not found.' });
+    if (request.method !== 'POST') return sendJson(response, 405, { error: 'Method not allowed.' }, { Allow: 'POST' });
+    if (!request.headers['content-type']?.toLowerCase().startsWith('application/json')) {
+      return sendJson(response, 415, { error: 'Send JSON.' });
+    }
+    const body = await readJson(request, SYNC_BODY_LIMIT);
+    const result = route === 'mixes'
+      ? await syncStore.syncMixes(validateMixSet(body))
+      : await syncStore.syncCalibration(validateCalibrationDoc(body));
+    return sendJson(response, 200, result);
+  } catch (error) {
+    if (error?.status) return sendJson(response, error.status, { error: error.message });
+    console.error('Sync request failed.', error?.message ?? error);
+    return sendJson(response, 500, { error: 'Sync is unavailable. Try again.' });
+  }
+}
+
+const CONTENT_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.glb': 'model/gltf-binary',
+};
+/** Worth compressing: text, and car models (their mesh data shrinks noticeably). */
+const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.webmanifest', '.svg', '.glb']);
+const brotli = promisify(brotliCompress);
+const gzipAsync = promisify(gzip);
+/** Built files never change while the server runs, so each is read and compressed once. */
+const fileCache = new Map();
+
+async function loadStatic(filePath) {
+  const info = await stat(filePath);
+  if (!info.isFile()) throw new Error('Not a file');
+  const cached = fileCache.get(filePath);
+  if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) return cached;
+  const raw = await readFile(filePath);
+  const ext = extname(filePath);
+  const entry = {
+    mtimeMs: info.mtimeMs,
+    size: info.size,
+    raw,
+    etag: `"${createHash('sha1').update(raw).digest('base64url')}"`,
+    type: CONTENT_TYPES[ext] ?? 'application/octet-stream',
+    encoded: {},
+  };
+  if (COMPRESSIBLE.has(ext) && raw.length > 1024) {
+    // Large files use a faster brotli level so the first request isn't slow.
+    const quality = raw.length > 1_000_000 ? 5 : 11;
+    const [br, gz] = await Promise.all([
+      brotli(raw, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: quality, [zlibConstants.BROTLI_PARAM_SIZE_HINT]: raw.length } }),
+      gzipAsync(raw, { level: 6 }),
+    ]);
+    if (br.length < raw.length * 0.95) entry.encoded.br = br;
+    if (gz.length < raw.length * 0.95) entry.encoded.gzip = gz;
+  }
+  fileCache.set(filePath, entry);
+  return entry;
+}
+
+/** Send a built file with an ETag (so the browser can revalidate with a 304) and the best encoding it accepts. */
+async function sendStatic(request, response, filePath, cacheControl) {
+  const entry = await loadStatic(filePath);
+  if (cacheControl) response.setHeader('Cache-Control', cacheControl);
+  response.setHeader('ETag', entry.etag);
+  response.setHeader('Vary', 'Accept-Encoding');
+  const tags = request.headers['if-none-match']?.split(',').map((tag) => tag.trim().replace(/^W\//, ''));
+  if (tags?.includes(entry.etag) || tags?.includes('*')) {
+    response.writeHead(304).end();
+    return;
+  }
+  const accepts = request.headers['accept-encoding'] ?? '';
+  const encoding = /\bbr\b/.test(accepts) && entry.encoded.br ? 'br'
+    : /\bgzip\b/.test(accepts) && entry.encoded.gzip ? 'gzip' : null;
+  const body = encoding ? entry.encoded[encoding] : entry.raw;
+  const headers = { 'Content-Type': entry.type, 'Content-Length': String(body.length) };
+  if (encoding) headers['Content-Encoding'] = encoding;
+  response.writeHead(200, headers);
+  response.end(request.method === 'HEAD' ? undefined : body);
+}
+
 async function handleRequest(request, response, { dev, vite }) {
   secureHeaders(response);
+  transportHeaders(request, response);
   let url;
   try {
     url = new URL(request.url ?? '/', 'http://app.local');
@@ -429,21 +566,19 @@ async function handleRequest(request, response, { dev, vite }) {
     return handleLibrary(request, response, url);
   }
 
+  if (url.pathname.startsWith('/api/sync/')) return handleSync(request, response, url);
+
   if (url.pathname.startsWith('/api/')) return sendJson(response, 404, { error: 'Not found.' });
   if (!['GET', 'HEAD'].includes(request.method ?? '')) {
     return sendJson(response, 405, { error: 'Method not allowed.' }, { Allow: 'GET, HEAD' });
   }
-  // The logo is included on the passcode page, so allow this single non-sensitive file before login.
-  if (url.pathname === '/koncept-mark.png') {
+  // The logo is on the passcode page, and the manifest, icons and service worker install the app:
+  // none of them is sensitive, so they are served before login.
+  if (PUBLIC_FILES.has(url.pathname)) {
     try {
-      const imagePath = dev
-        ? resolve(ROOT, 'public', 'koncept-mark.png')
-        : resolve(DIST, 'koncept-mark.png');
-      const image = await readFile(imagePath);
-      secureHeaders(response);
-      response.setHeader('Cache-Control', 'public, max-age=86400');
-      response.writeHead(200, { 'Content-Type': 'image/png' });
-      response.end(request.method === 'HEAD' ? undefined : image);
+      const filePath = resolve(dev ? resolve(ROOT, 'public') : DIST, url.pathname.slice(1));
+      // The service worker must be rechecked on every visit so updates reach the browser.
+      await sendStatic(request, response, filePath, url.pathname === '/sw.js' ? 'no-cache' : 'public, max-age=86400');
     } catch {
       response.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       response.end('Not found.');
@@ -470,6 +605,7 @@ async function handleRequest(request, response, { dev, vite }) {
     return;
   }
 
+  response.setHeader('Content-Security-Policy', APP_CSP);
   let filePath;
   try {
     const pathname = decodeURIComponent(url.pathname);
@@ -484,27 +620,15 @@ async function handleRequest(request, response, { dev, vite }) {
     return;
   }
   try {
-    if (!(await stat(filePath)).isFile()) throw new Error('Not a file');
-    const contentTypes = {
-      '.html': 'text/html; charset=utf-8',
-      '.js': 'text/javascript; charset=utf-8',
-      '.css': 'text/css; charset=utf-8',
-      '.json': 'application/json; charset=utf-8',
-      '.svg': 'image/svg+xml',
-      '.png': 'image/png',
-      '.jpg': 'image/jpeg',
-      '.webp': 'image/webp',
-      '.ico': 'image/x-icon',
-      '.glb': 'model/gltf-binary',
-    };
-    const content = await readFile(filePath);
     // Hashed build assets never change; car models are large, so let the browser keep them.
-    // Both sit behind the passcode, hence "private".
+    // Both sit behind the passcode, hence "private". Everything else revalidates by ETag.
     const rel = filePath.slice(DIST.length + 1).split(sep).join('/');
-    if (rel.startsWith('assets/')) response.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
-    else if (rel.startsWith('models/')) response.setHeader('Cache-Control', 'private, max-age=604800');
-    response.writeHead(200, { 'Content-Type': contentTypes[extname(filePath)] ?? 'application/octet-stream' });
-    response.end(request.method === 'HEAD' ? undefined : content);
+    const cacheControl = rel.startsWith('assets/') ? 'private, max-age=31536000, immutable'
+      : rel.startsWith('models/') ? 'private, max-age=604800'
+        : 'private, no-cache';
+    // Marks the real app page, so the service worker never keeps the passcode page in its place.
+    if (rel === 'index.html') response.setHeader('X-Paint-App', '1');
+    await sendStatic(request, response, filePath, cacheControl);
   } catch {
     response.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     response.end('Not found.');
@@ -534,6 +658,7 @@ export async function startServer({ dev = process.argv.includes('--dev') } = {})
   }
 
   await libraryStore.init();
+  await syncStore.init();
   const libraryKey = process.env.PAINT_LIBRARY_KEY?.trim() ?? '';
   if (libraryKey && libraryKey.length < LIBRARY_KEY_MIN_LENGTH) {
     console.error(`PAINT_LIBRARY_KEY must be at least ${LIBRARY_KEY_MIN_LENGTH} characters; Koncept Kits cannot read the library until it is.`);

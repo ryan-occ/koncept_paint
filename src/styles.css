@@ -326,3 +326,89 @@ h3.sub{font-size:16px;margin:16px 0 6px;color:var(--ink)}
 .ps-angle-table th,.ps-angle-table td{padding:4px 6px;vertical-align:middle}
 .ps-angle-colour{display:flex;align-items:center;gap:5px;white-space:nowrap}
 .ps-angle-swatch{display:inline-block;width:8mm;height:8mm;flex:none;border:1px solid #777;border-radius:2px}
+
+/* ---------- focus, chips with their own delete button ---------- */
+.chip:focus-visible,.chip-x:focus-visible,.num button:focus-visible,.toast .chip:focus-visible{outline:2px solid var(--tape);outline-offset:2px}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.chip-wrap{display:inline-flex;align-items:stretch}
+.chip-wrap .chip{border-radius:999px 0 0 999px;border-right:0}
+.chip-x{all:unset;cursor:pointer;display:inline-grid;place-items:center;min-width:30px;padding:0 8px 0 6px;background:var(--chip);border:1px solid var(--line);border-left:0;border-radius:0 999px 999px 0;color:var(--mute);font-size:15px}
+.chip-x:hover{color:var(--ink);border-color:var(--tape)}
+
+/* ---------- app bar: unsaved marker, undo/redo ---------- */
+.name-row{display:flex;align-items:center;gap:6px}
+.name-row input{flex:1;min-width:14ch}
+.dirty-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--tape)}
+.dirty-dot[hidden]{display:none}
+.undo-pair{display:inline-flex;gap:4px}
+.undo-pair .btn{padding:7px 10px;font-size:15px;line-height:1}
+
+/* ---------- toast ---------- */
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:50;display:flex;align-items:center;gap:12px;max-width:min(560px,calc(100vw - 24px));padding:10px 12px 10px 16px;background:rgba(18,20,23,.92);backdrop-filter:blur(8px);color:#eceef0;border-radius:10px;font-size:14px;box-shadow:0 8px 28px rgba(0,0,0,.25)}
+.toast[hidden]{display:none}
+.toast .chip{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.2);color:#eceef0;font-weight:600}
+
+/* ---------- A/B comparison ---------- */
+/* Over the preview, like the real-car box, so the panes around the stage keep their size. */
+.compare{position:absolute;right:12px;bottom:12px;z-index:3;width:min(440px,calc(100% - 24px));max-height:calc(100% - 120px);overflow:auto;padding:10px 12px;background:rgba(18,20,23,.85);backdrop-filter:blur(8px);color:#eceef0;border-radius:10px;font-size:13px;--ink:#eceef0;--mute:#c9cdd2;--line:rgba(255,255,255,.25)}
+.compare .chip{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.2);color:#eceef0}
+/* Keep the model credit visible above the comparison. */
+.view:has(.compare:not([hidden])) .model-credit{right:auto;left:12px;bottom:56px;max-width:min(360px,40%)}
+.compare[hidden]{display:none}
+.cmp-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
+.cmp-sw{display:flex;align-items:center;gap:8px;min-width:0}
+.cmp-sw i{flex:none;width:30px;height:30px;border-radius:7px;border:1px solid var(--line)}
+.cmp-sw span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:22ch}
+.cmp-sw b{background:var(--tape);color:var(--tapeInk);border-radius:4px;padding:0 6px;margin-right:2px;font:700 13px/1.4 "Barlow Condensed",sans-serif}
+.cmp-sw small,.cmp-de small{color:var(--mute)}
+.cmp-de{display:grid;font-variant-numeric:tabular-nums}
+.cmp-de b{font-size:15px}
+.cmp-actions{display:flex;gap:6px;margin-left:auto}
+.cmp-actions .chip{padding:5px 10px;font-size:12px}
+.cmp-angles{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:8px;color:var(--mute);font-variant-numeric:tabular-nums}
+.cmp-angles b{color:var(--ink);font-weight:600}
+.cmp-diff{margin:6px 0 0;color:var(--mute)}
+
+/* ---------- preview overlay: snapshot, phone view options ---------- */
+.bar .shot{margin-left:auto}
+.bar .spin + .shot{margin-left:0}
+.view-toggle{display:none}
+
+/* ---------- printed preview ---------- */
+.ps-shot{margin:10px 0 0;break-inside:avoid}
+.ps-shot img{display:block;width:90mm;max-width:100%;border:1px solid #999;border-radius:3px}
+.ps-shot figcaption{font-size:8.5pt;color:#555;margin-top:3px}
+
+/* ---------- phone bottom bar ---------- */
+.mobile-nav{display:none}
+@media(max-width:899.98px){
+  body{padding-bottom:calc(58px + env(safe-area-inset-bottom))}
+  .mobile-nav{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;gap:2px;padding:6px 6px calc(6px + env(safe-area-inset-bottom));background:var(--panel);border-top:1px solid var(--line)}
+  .mobile-nav button{all:unset;cursor:pointer;flex:1;text-align:center;font:600 12.5px Inter,sans-serif;padding:10px 2px;border-radius:8px;color:var(--mute)}
+  .mobile-nav button[aria-current=true]{background:var(--chip);color:var(--ink);box-shadow:inset 0 -2px 0 var(--tape)}
+  .mobile-nav button:focus-visible{outline:2px solid var(--tape);outline-offset:-2px}
+  .toast{bottom:calc(70px + env(safe-area-inset-bottom))}
+  /* Compact app bar: logo without the wordmark, actions on one scrolling row. */
+  .appbar{gap:8px 10px;padding:6px 8px}
+  .brand span{display:none}
+  .brand img{width:36px;height:30px}
+  .cur-sw{width:32px;height:32px}
+  .actions{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+  .actions::-webkit-scrollbar{display:none}
+  .actions>*{flex:none}
+  /* Preview controls fold behind "View options"; the snapshot button stays. */
+  .view-toggle{display:inline-flex}
+  .bar .view-opt{display:none}
+  .bar.open .view-opt{display:inline-flex}
+  .bar.open .spin{display:inline-flex}
+  .pane{scroll-margin-top:calc(max(36vh,220px) + 16px)}
+  /* The preview is pinned on phones, so the comparison stays to one or two lines there. */
+  .compare{right:8px;left:auto;bottom:auto;top:52px;width:auto;max-width:calc(100% - 16px);padding:6px 8px}
+  .cmp-angles,.cmp-diff{display:none}
+  .cmp-sw i{width:24px;height:24px}
+  .cmp-sw small,.cmp-de small{display:none}
+  .cmp-head{gap:6px 10px}
+  .view:has(.bar.open) .compare{display:none}
+  .cmp-de b{font-size:14px}
+  .cmp-actions{margin-left:0}
+}
